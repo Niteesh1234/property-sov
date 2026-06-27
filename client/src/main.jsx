@@ -6,6 +6,7 @@ import {
   Bot,
   CircleDollarSign,
   ClipboardCheck,
+  Paperclip,
   Globe2,
   MapPin,
   Search,
@@ -102,10 +103,11 @@ function ChartTooltip({ active, payload, label }) {
 }
 
 function ChartMetric({ label, value, tone = 'blue' }) {
+  const numeric = typeof value === 'number' || (!Number.isNaN(Number(value)) && value !== '' && value !== null);
   return (
     <div className={`chart-metric ${tone}`}>
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong>{numeric && label.toLowerCase().includes('pml') || numeric && label.toLowerCase().includes('tiv') ? formatMoney(Number(value)) : numeric ? formatNumber(Number(value)) : value}</strong>
     </div>
   );
 }
@@ -287,6 +289,11 @@ function App() {
   const [locations, setLocations] = useState([]);
   const [countries, setCountries] = useState([]);
   const [insights, setInsights] = useState(null);
+  const [copeOverview, setCopeOverview] = useState(null);
+  const [catOverview, setCatOverview] = useState(null);
+  const [mapStates, setMapStates] = useState([]);
+  const [demoMode, setDemoMode] = useState('all');
+  const [copeCatFilters, setCopeCatFilters] = useState({ state: '', occupancy: '', construction: '', peril: 'overall' });
   const [selectedCountry, setSelectedCountry] = useState('USA');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -296,6 +303,7 @@ function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatDocument, setChatDocument] = useState(null);
   const chatMessagesRef = useRef(null);
   const [chatMessages, setChatMessages] = useState([
     { role: 'assistant', content: 'Hi, I can answer questions about portfolio TIV, premiums, claims, policies, clients, locations, states, and occupancies.' },
@@ -357,13 +365,14 @@ function App() {
     const params = new URLSearchParams({ limit: '8' });
     if (query) params.set('search', query);
     if (selectedCountry) params.set('country', selectedCountry);
+    params.set('demoMode', demoMode);
     const response = await apiFetch(`/api/sov-locations?${params}`);
     const data = await response.json();
     setLocations(data.items || []);
   }
 
   async function loadCountries() {
-    const response = await apiFetch('/api/countries');
+    const response = await apiFetch(`/api/countries?demoMode=${encodeURIComponent(demoMode)}`);
     if (!response.ok) return;
     const data = await response.json();
     setCountries(data);
@@ -378,9 +387,18 @@ function App() {
       if (showRefreshing) setRefreshing(true);
       else setLoading(true);
 
-      const [dashboardRes, propertiesRes] = await Promise.all([
-        apiFetch('/api/dashboard'),
+      const filterParams = new URLSearchParams();
+      if (copeCatFilters.state) filterParams.set('state', copeCatFilters.state);
+      if (copeCatFilters.occupancy) filterParams.set('occupancy', copeCatFilters.occupancy);
+      if (copeCatFilters.construction) filterParams.set('construction', copeCatFilters.construction);
+      if (copeCatFilters.peril) filterParams.set('peril', copeCatFilters.peril);
+      filterParams.set('demoMode', demoMode);
+      const [dashboardRes, propertiesRes, copeRes, catRes, mapStatesRes] = await Promise.all([
+        apiFetch(`/api/dashboard?demoMode=${encodeURIComponent(demoMode)}`),
         apiFetch('/api/properties'),
+        apiFetch(`/api/cope-overview?${filterParams}`),
+        apiFetch(`/api/cat-overview?${filterParams}`),
+        apiFetch(`/api/map-states?demoMode=${encodeURIComponent(demoMode)}`),
       ]);
 
       if (!dashboardRes.ok || !propertiesRes.ok) {
@@ -393,6 +411,9 @@ function App() {
 
       setDashboard(await dashboardRes.json());
       setProperties(await propertiesRes.json());
+      if (copeRes.ok) setCopeOverview(await copeRes.json());
+      if (catRes.ok) setCatOverview(await catRes.json());
+      if (mapStatesRes.ok) setMapStates((await mapStatesRes.json()).states || []);
       const insightsRes = await apiFetch('/api/insights');
       if (insightsRes.ok) setInsights(await insightsRes.json());
       await loadCountries();
@@ -408,7 +429,7 @@ function App() {
 
   useEffect(() => {
     loadDashboardData();
-  }, [session?.token, selectedCountry]);
+  }, [session?.token, selectedCountry, copeCatFilters.state, copeCatFilters.occupancy, copeCatFilters.construction, copeCatFilters.peril, demoMode]);
 
   const topLob = useMemo(() => dashboard?.lobBreakdown?.slice(0, 5) || [], [dashboard]);
   const lobChart = useMemo(
@@ -457,7 +478,7 @@ function App() {
     try {
       const response = await apiFetch('/api/chat', {
         method: 'POST',
-        body: JSON.stringify({ message: prompt }),
+        body: JSON.stringify({ message: prompt, documentId: chatDocument?.documentId || null }),
       });
       const data = await response.json();
 
@@ -475,6 +496,37 @@ function App() {
     setChatMessages([
       { role: 'assistant', content: 'Chat cleared. Ask me about portfolio exposure, claims, premiums, SOV locations, or policy lines.' },
     ]);
+    setChatDocument(null);
+  }
+
+  async function handleChatFileUpload(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+    setChatLoading(true);
+
+    try {
+      const response = await fetch(`${API_BASE}/api/chat/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: formData,
+      });
+      const data = await response.json();
+
+      if (!response.ok) throw new Error(data.message || 'Upload failed');
+
+      setChatDocument(data);
+      setChatMessages((items) => [...items, { role: 'assistant', content: `Uploaded ${data.filename}. ${data.summary}` }]);
+    } catch (err) {
+      setChatMessages((items) => [...items, { role: 'assistant', content: err.message }]);
+    } finally {
+      setChatLoading(false);
+      event.target.value = '';
+    }
   }
 
   if (!session) {
@@ -572,6 +624,11 @@ function App() {
                   <option key={country.code} value={country.code}>{country.name}</option>
                 ))}
               </select>
+              <select value={demoMode} onChange={(event) => setDemoMode(event.target.value)}>
+                <option value="all">Real + Demo</option>
+                <option value="real">Real only</option>
+                <option value="demo">Demo only</option>
+              </select>
               <div className="country-summary">
                 <strong>{selectedCountry || 'No country selected'}</strong>
                 <small>{formatNumber(countries.find((country) => country.code === selectedCountry)?.locations)} locations · {formatMoney(countries.find((country) => country.code === selectedCountry)?.tiv)}</small>
@@ -617,6 +674,105 @@ function App() {
             </article>
           ))}
           {!insights && Array.from({ length: 4 }).map((_, index) => <SkeletonCard key={index} />)}
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><ShieldCheck size={16} /> COPE modelling</p>
+            <h2>Construction, occupancy, protection and exposure intelligence</h2>
+          </div>
+        </div>
+        <div className="filter-row">
+          <select value={copeCatFilters.state} onChange={(e) => setCopeCatFilters((f) => ({ ...f, state: e.target.value }))}>
+            <option value="">All states</option>
+            {(dashboard?.topStates || []).map((state) => <option key={state._id} value={state._id}>{state._id}</option>)}
+          </select>
+          <input placeholder="Filter occupancy" value={copeCatFilters.occupancy} onChange={(e) => setCopeCatFilters((f) => ({ ...f, occupancy: e.target.value }))} />
+          <input placeholder="Filter construction" value={copeCatFilters.construction} onChange={(e) => setCopeCatFilters((f) => ({ ...f, construction: e.target.value }))} />
+        </div>
+        <div className="chart-metrics-row">
+          <ChartMetric label="Average COPE score" value={copeOverview?.summary?.avgCopeScore ? copeOverview.summary.avgCopeScore.toFixed(1) : '0'} tone="blue" />
+          <ChartMetric label="COPE locations" value={copeOverview?.summary?.totalLocations || 0} tone="green" />
+          <ChartMetric label="Avg maintenance" value={copeOverview?.summary?.avgMaintenance ? copeOverview.summary.avgMaintenance.toFixed(1) : '0'} tone="purple" />
+          <ChartMetric label="Most challenged" value={copeOverview?.topRisk?.[0]?.state || 'N/A'} tone="orange" />
+        </div>
+        <div className="charts-grid">
+          <div className="chart-card chart-card-wide">
+            <div className="chart-card-header"><div><p>Underwriting tier mix</p><h3>COPE underwriting distribution</h3></div></div>
+            <ResponsiveContainer width="100%" height={300}>
+              <BarChart data={(copeOverview?.tiers || []).map((item) => ({ name: item._id, count: item.count }))} margin={{ top: 18, right: 18, left: 8, bottom: 18 }}>
+                <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="rgba(102,112,133,.18)" />
+                <XAxis dataKey="name" tick={{ fill: '#64748b', fontSize: 12 }} />
+                <YAxis tick={{ fill: '#64748b', fontSize: 12 }} />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="count" name="Locations" radius={[10, 10, 0, 0]} fill="#175cd3" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="chart-card">
+            <div className="chart-card-header compact"><div><p>Challenged risks</p><h3>Lowest COPE scores</h3></div></div>
+            <div className="mini-list">
+              {(copeOverview?.topRisk || []).slice(0, 6).map((item) => (
+                <div key={item._id}><span>{item.building_name || 'Unnamed'}</span><b>{item.cope_score}</b><small>{item.state} · {item.underwriting_tier}</small></div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><Activity size={16} /> SOV CAT analyser</p>
+            <h2>Catastrophe score and probable maximum loss analysis</h2>
+          </div>
+        </div>
+        <div className="filter-row">
+          <select value={copeCatFilters.peril} onChange={(e) => setCopeCatFilters((f) => ({ ...f, peril: e.target.value }))}>
+            <option value="overall">Overall CAT</option>
+            <option value="wildfire">Wildfire</option>
+            <option value="flood">Flood</option>
+            <option value="hurricane">Hurricane</option>
+            <option value="earthquake">Earthquake</option>
+            <option value="convective_storm">Convective Storm</option>
+          </select>
+          <span className="scenario-pill">Scenario model active</span>
+        </div>
+        <div className="chart-metrics-row">
+          <ChartMetric label="Average CAT score" value={catOverview?.summary?.avgCatScore ? catOverview.summary.avgCatScore.toFixed(1) : '0'} tone="blue" />
+          <ChartMetric label="CAT locations" value={catOverview?.summary?.totalLocations || 0} tone="green" />
+          <ChartMetric label="Total CAT TIV" value={catOverview?.summary?.totalTiv || 0} tone="purple" />
+          <ChartMetric label="Top hotspot" value={catOverview?.perilHotspots?.[0]?._id || 'N/A'} tone="orange" />
+        </div>
+        <div className="chart-metrics-row scenario-row">
+          <ChartMetric label="Scenario PML 100yr" value={catOverview?.scenario?.totalScenario100 || 0} tone="blue" />
+          <ChartMetric label="Scenario PML 250yr" value={catOverview?.scenario?.totalScenario250 || 0} tone="green" />
+          <ChartMetric label="Scenario PML 500yr" value={catOverview?.scenario?.totalScenario500 || 0} tone="purple" />
+          <ChartMetric label="Peril focus" value={catOverview?.peril || 'overall'} tone="orange" />
+        </div>
+        <div className="charts-grid">
+          <div className="chart-card chart-card-wide">
+            <div className="chart-card-header"><div><p>CAT hotspot states</p><h3>Average catastrophe score by state</h3></div></div>
+            <ResponsiveContainer width="100%" height={300}>
+              <BarChart data={(catOverview?.perilHotspots || []).map((item) => ({ name: item._id, avgCat: item.avgCat }))} margin={{ top: 18, right: 18, left: 8, bottom: 18 }}>
+                <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="rgba(102,112,133,.18)" />
+                <XAxis dataKey="name" tick={{ fill: '#64748b', fontSize: 12 }} />
+                <YAxis tick={{ fill: '#64748b', fontSize: 12 }} />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="avgCat" name="CAT Score" radius={[10, 10, 0, 0]} fill="#b54708" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="chart-card">
+            <div className="chart-card-header compact"><div><p>Top CAT locations</p><h3>Highest CAT scores</h3></div></div>
+            <div className="mini-list">
+              {(catOverview?.topCatLocations || []).slice(0, 6).map((item) => (
+                <div key={item._id}><span>{item.building_name || 'Unnamed'}</span><b>{item.overall_cat_score}</b><small>{item.state} · {item.cat_band}</small></div>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -668,7 +824,7 @@ function App() {
         {loading ? (
           <div className="map-card dynamic-placeholder"><div className="pulse-dot" /> Loading geographic exposure...</div>
         ) : selectedCountry === 'USA' ? (
-          <UsaExposureMap states={stateChart} />
+          <UsaExposureMap states={mapStates} />
         ) : (
           <div className="map-card empty-map-card">
             <Globe2 size={36} />
@@ -676,6 +832,7 @@ function App() {
             <p>When SOV locations for this country are added, this panel can render a country-specific exposure map.</p>
           </div>
         )}
+        <div className="demo-mode-note">Map scope: <b>{demoMode === 'all' ? 'Real + Demo' : demoMode === 'real' ? 'Real only' : 'Demo only'}</b></div>
 
         <div className="charts-grid">
           <div className="chart-card chart-card-wide">
@@ -836,6 +993,7 @@ function App() {
                   <button key={question.label} type="button" onClick={() => sendChatMessage(question.prompt)} disabled={chatLoading}>{question.label}</button>
                 ))}
               </div>
+              {chatDocument && <div className="chat-upload-row"><span className="uploaded-file-pill">{chatDocument.filename}</span></div>}
               <div className="chat-messages" ref={chatMessagesRef}>
                 {chatMessages.map((message, index) => (
                   <div key={index} className={`chat-message ${message.role}`}>
@@ -847,6 +1005,10 @@ function App() {
               </div>
               <form className="chat-input" onSubmit={(event) => { event.preventDefault(); sendChatMessage(); }}>
                 <input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Ask about claims, policies, TIV..." />
+                <label className="upload-button compact-upload-button" title="Upload .txt, .csv, or .json">
+                  <Paperclip size={16} />
+                  <input type="file" accept=".txt,.csv,.json" onChange={handleChatFileUpload} hidden />
+                </label>
                 <button type="submit" disabled={chatLoading || !chatInput.trim()}>{chatLoading ? '...' : 'Send'}</button>
               </form>
             </section>

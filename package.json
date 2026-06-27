@@ -1,0 +1,27 @@
+{
+  "name": "property-sov",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Property SOV full-stack dashboard using React, Express, and MongoDB.",
+  "scripts": {
+    "dev": "concurrently \"npm run server\" \"npm run client\"",
+    "client": "npm run dev --prefix client",
+    "server": "npm run dev --prefix server",
+    "build": "npm run build --prefix client",
+    "vercel-build": "npm install --prefix client && npm run build --prefix client",
+    "start": "npm run start --prefix server",
+    "seed:fake": "npm run seed:fake --prefix server"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongodb": "^6.21.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

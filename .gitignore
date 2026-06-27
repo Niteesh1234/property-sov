@@ -1,0 +1,741 @@
+`}
+
+
+BaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBae frBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBaBaendBatp://BaBaendBaBaendBEOF
+
+cat > server/src/db.js <<'EOF'
+import { MongoClient } from 'mongodb';
+
+let client;
+let database;
+
+export async function connectToDatabase() {
+  if (database) return database;
+
+  const uri = process.env.MONGODB_URI;
+  const dbName = process.env.MONGODB_DB || 'property';
+
+  if (!uri) {
+    throw new Error('Missing MONGODB_URI. Add it to server/.env');
+  }
+
+  client = new MongoClient(uri);
+  await client.connect();
+  database = client.db(dbName);
+  return database;
+}
+
+export async function closeDatabase() {
+  if (client) {
+    await client.close();
+    client = undefined;
+    database = undefined;
+  }
+}
+EOF
+
+cat > server/src/index.js <<'EOF'
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import { connectToDatabase } from './db.js';
+
+const app = express();
+const port = process.env.PORT || 5001;
+
+app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
+app.use(express.json());
+
+function money(value) {
+  return Number(value || 0);
+}
+
+app.get('/api/health', async (req, res) => {
+  const db = await connectToDatabase();
+  const ping = await db.command({ ping: 1 });
+  res.json({ ok: true, database: db.databaseName, ping: ping.ok });
+});
+
+app.get('/api/dashboard', async (req, res, next) => {
+  try {
+    const db = await connectToDatabase();
+
+    const [
+      clients,
+      policies,
+      locations,
+      claims,
+      carriers,
+      premiumAgg,
+      tivAgg,
+      policyStatus,
+      claimStatus,
+      lobBreakdown,
+      topStates
+    ] = await Promise.all([
+      db.collection('clients').estimatedDocumentCount(),
+      db.collection('policies').estimatedDocumentCount(),
+      db.collection('sov_locations').estimatedDocumentCount(),
+      db.collection('claims').estimatedDocumentCount(),
+      db.collection('carriers').estimatedDocumentCount(),
+      db.collection('policies').aggregate([{ $group: { _id: null, total: { $sum: '$coverage.annual_premium' } } }]).toArray(),
+      db.collection('sov_locations').aggregate([{ $group: { _id: null, total: { $sum: '$values.total_insured_value' } } }]).toArray(),
+      db.collection('policies').aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }, { $sort: { count: -1 } }]).toArray(),
+      db.collection('claims').aggregate([{ $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$claim_amount' } } }, { $sort: { count: -1 } }]).toArray(),
+      db.collection('policies').aggregate([{ $group: { _id: '$line_of_business', count: { $sum: 1 }, premium: { $sum: '$coverage.annual_premium' } } }, { $sort: { premium: -1 } }]).toArray(),
+      db.collection('sov_locations').aggregate([{ $group: { _id: '$address.state', count: { $sum: 1 }, tiv: { $sum: '$values.total_insured_value' } } }, { $sort: { tiv: -1 } }, { $limit: 8 }]).toArray()
+    ]);
+
+    res.json({
+      totals: {
+        clients,
+        policies,
+        locations,
+        claims,
+        carriers,
+        annualPremium: money(premiumAgg[0]?.total),
+        totalInsuredValue: money(tivAgg[0]?.total)
+      },
+      policyStatus,
+      claimStatus,
+      lobBreakdown,
+      topStates
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/properties', async (req, res, next) => {
+  try {
+    const db = await connectToDatabase();
+    const properties = await db.collection('property')
+      .find({ type: 'showcase-property' })
+      .sort({ totalInsuredValue: -1 })
+      .limit(12)
+      .toArray();
+
+    res.json(properties);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/sov-locations', async (req, res, next) => {
+  try {
+    const db = await connectToDatabase();
+    const page = Math.max(Number(req.query.page || 1), 1);
+    const limit = Math.min(Math.max(Number(req.query.limit || 10), 1), 50);
+    const search = String(req.query.search || '').trim();
+    const skip = (page - 1) * limit;
+
+    const filter = search
+      ? {
+          $or: [
+            { building_name: { $regex: search, $options: 'i' } },
+            { 'address.city': { $regex: search, $options: 'i' } },
+            { 'address.state': { $regex: search, $options: 'i' } },
+            { occupancy: { $regex: search, $options: 'i' } }
+          ]
+        }
+      : {};
+
+    const [items, total] = await Promise.all([
+      db.collection('sov_locations').find(filter).sort({ 'values.total_insured_value': -1 }).skip(skip).limit(limit).toArray(),
+      db.collection('sov_locations').countDocuments(filter)
+    ]);
+
+    res.json({ items, page, limit, total, pages: Math.ceil(total / limit) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.use((error, req, res, next) => {
+  console.error(error);
+  res.status(500).json({ message: 'Server error', detail: error.message });
+});
+
+app.listen(port, () => {
+  console.log(`Property SOV API running on http://localhost:${port}`);
+});
+EOF
+
+cat > server/scripts/seedFakeProperties.js <<'EOF'
+import 'dotenv/config';
+import { connectToDatabase, closeDatabase } from '../src/db.js';
+
+const fakeProperties = [
+  {
+    _id: 'showcase-aurora-tower',
+    type: 'showcase-property',
+    name: 'Aurora Tower',
+    city: 'New York',
+    state: 'NY',
+    address: '141 Harbor View Avenue',
+    occupancy: 'Class A Office',
+    construction: 'Fire Resistive',
+    yearBuilt: 2018,
+    stories: 42,
+    squareFeet: 860000,
+    totalInsuredValue: 286500000,
+    annualPremium: 1850000,
+    riskScore: 86,
+    floodZone: 'X',
+    windZone: 'Standard',
+    imageGradient: 'linear-gradient(135deg, #192a56, #12cbc4)',
+    highlights: ['Smart building systems', 'LEED Platinum', '24/7 monitored fire protection']
+  },
+  {
+    _id: 'showcase-sunset-logistics',
+    type: 'showcase-property',
+    name: 'Sunset Logistics Park',
+    city: 'Dallas',
+    state: 'TX',
+    address: '8800 Meridian Freight Road',
+    occupancy: 'Warehouse / Distribution',
+    construction: 'Joisted Masonry',
+    yearBuilt: 2021,
+    stories: 2,
+    squareFeet: 1250000,
+    totalInsuredValue: 194200000,
+    annualPremium: 1240000,
+    riskScore: 79,
+    floodZone: 'X',
+    windZone: 'Tier 1 (Coastal)',
+    imageGradient: 'linear-gradient(135deg, #3c1053, #ad5389)',
+    highlights: ['ESFR sprinkler system', 'High-value inventory controls', 'Fleet-ready loading bays']
+  },
+  {
+    _id: 'showcase-pacific-haven',
+    type: 'showcase-property',
+    name: 'Pacific Haven Resort',
+    city: 'San Diego',
+    state: 'CA',
+    address: '55 Coastline Promenade',
+    occupancy: 'Hospitality',
+    construction: 'Reinforced Concrete',
+    yearBuilt: 2016,
+    stories: 18,
+    squareFeet: 510000,
+    totalInsuredValue: 342800000,
+    annualPremium: 2380000,
+    riskScore: 91,
+    floodZone: 'AE',
+    windZone: 'Standard',
+    imageGradient: 'linear-gradient(135deg, #0f2027, #2c5364)',
+    highlights: ['Oceanfront CAT exposure', 'Luxury contents schedule', 'Business income heavy']
+  },
+  {
+    _id: 'showcase-greenline-medical',
+    type: 'showcase-property',
+    name: 'Greenline Medical Campus',
+    city: 'Chicago',
+    state: 'IL',
+    address: '2300 Wellness Parkway',
+    occupancy: 'Healthcare',
+    construction: 'Non-Combustible',
+    yearBuilt: 2019,
+    stories: 9,
+    squareFeet: 690000,
+    totalInsuredValue: 410300000,
+    annualPremium: 2910000,
+    riskScore: 88,
+    floodZone: 'X',
+    windZone: 'Standard',
+    imageGradient: 'linear-gradient(135deg, #11998e, #38ef7d)',
+    highlights: ['Critical equipment values', 'Redundant power', 'Protected medical gas systems']
+  },
+  {
+    _id: 'showcase-canyon-retail',
+    type: 'showcase-property',
+    name: 'Canyon Ridge Retail Village',
+    city: 'Phoenix',
+    state: 'AZ',
+    address: '7000 Desert Ridge Loop',
+    occupancy: 'Retail',
+    construction: 'Masonry Non-Combustible',
+    yearBuilt: 2014,
+    stories: 3,
+    squareFeet: 380000,
+    totalInsuredValue: 128750000,
+    annualPremium: 690000,
+    riskScore: 72,
+    floodZone: 'X',
+    windZone: 'Standard',
+    imageGradient: 'linear-gradient(135deg, #f12711, #f5af19)',
+    highlights: ['Multi-tenant schedule', 'High foot traffic', 'Updated roof assemblies']
+  },
+  {
+    _id: 'showcase-atlantic-cold',
+    type: 'showcase-property',
+    name: 'Atlantic Cold Storage Hub',
+    city: 'Miami',
+    state: 'FL',
+    address: '410 Freezer Port Drive',
+    occupancy: 'Cold Storage',
+    construction: 'Metal Panel',
+    yearBuilt: 2020,
+    stories: 1,
+    squareFeet: 430000,
+    totalInsuredValue: 176900000,
+    annualPremium: 1730000,
+    riskScore: 94,
+    floodZone: 'VE',
+    windZone: 'Tier 1 (Coastal)',
+    imageGradient: 'linear-gradient(135deg, #000428, #004e92)',
+    highlights: ['Temperature-sensitive stock', 'Hurricane exposure', 'Backup refrigeration systems']
+  }
+];
+
+async function run() {
+  const db = await connectToDatabase();
+  const collection = db.collection('property');
+
+  for (const property of fakeProperties) {
+    await collection.updateOne(
+      { _id: property._id },
+      { $set: { ...property, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
+      { upsert: true }
+    );
+  }
+
+  const count = await collection.countDocuments({ type: 'showcase-property' });
+  console.log(`Seed complete. Showcase properties in property collection: ${count}`);
+  await closeDatabase();
+}
+
+run().catch(async (error) => {
+  console.error(error);
+  await closeDatabase();
+  process.exit(1);
+});
+EOF
+
+cat > client/package.json <<'EOF'
+{
+  "name": "property-sov-client",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "latest",
+    "vite": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "lucide-react": "^0.468.0"
+  },
+  "devDependencies": {}
+}
+EOF
+
+cat > client/index.html <<'EOF'
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Property SOV</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+EOF
+
+cat > client/src/main.jsx <<'EOF'
+import React, { useEffect, useMemo, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Activity, Building2, CircleDollarSign, ClipboardCheck, Database, MapPin, Search, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import './styles.css';
+
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5001';
+
+function formatMoney(value) {
+  if (!value) return '$0';
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    notation: 'compact',
+    maximumFractionDigits: 1
+  }).format(value);
+}
+
+function formatNumber(value) {
+  return new Intl.NumberFormat('en-US').format(value || 0);
+}
+
+function StatCard({ icon: Icon, label, value, note }) {
+  return (
+    <article className="stat-card">
+      <div className="stat-icon"><Icon size={22} /></div>
+      <div>
+        <p>{label}</p>
+        <strong>{value}</strong>
+        <span>{note}</span>
+      </div>
+    </article>
+  );
+}
+
+function PropertyCard({ property }) {
+  return (
+    <article className="property-card">
+      <div className="property-art" style={{ background: property.imageGradient }}>
+        <span>{property.state}</span>
+      </div>
+      <div className="property-body">
+        <div className="property-title">
+          <div>
+            <h3>{property.name}</h3>
+            <p><MapPin size={15} /> {property.city}, {property.state}</p>
+          </div>
+          <b>{property.riskScore}</b>
+        </div>
+        <div className="property-grid">
+          <span>TIV <strong>{formatMoney(property.totalInsuredValue)}</strong></span>
+          <span>Premium <strong>{formatMoney(property.annualPremium)}</strong></span>
+          <span>Sq Ft <strong>{formatNumber(property.squareFeet)}</strong></span>
+          <span>Built <strong>{property.yearBuilt}</strong></span>
+        </div>
+        <div className="chips">
+          <span>{property.occupancy}</span>
+          <span>{property.floodZone}</span>
+          <span>{property.windZone}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function App() {
+  const [dashboard, setDashboard] = useState(null);
+  const [properties, setProperties] = useState([]);
+  const [locations, setLocations] = useState([]);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  async function loadLocations(query = '') {
+    const params = new URLSearchParams({ limit: '8' });
+    if (query) params.set('search', query);
+    const response = await fetch(`${API_BASE}/api/sov-locations?${params}`);
+    const data = await response.json();
+    setLocations(data.items || []);
+  }
+
+  useEffect(() => {
+    async function load() {
+      try {
+        setLoading(true);
+        const [dashboardRes, propertiesRes] = await Promise.all([
+          fetch(`${API_BASE}/api/dashboard`),
+          fetch(`${API_BASE}/api/properties`)
+        ]);
+
+        if (!dashboardRes.ok || !propertiesRes.ok) {
+          throw new Error('Could not load API data. Is the server running?');
+        }
+
+        setDashboard(await dashboardRes.json());
+        setProperties(await propertiesRes.json());
+        await loadLocations();
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    load();
+  }, []);
+
+  const topLob = useMemo(() => dashboard?.lobBreakdown?.slice(0, 5) || [], [dashboard]);
+
+  async function handleSearch(event) {
+    event.preventDefault();
+    await loadLocations(search);
+  }
+
+  return (
+    <main>
+      <section className="hero">
+        <nav>
+          <div className="brand"><ShieldCheck /> Property SOV</div>
+          <a href="#locations">Explore Locations</a>
+        </nav>
+        <div className="hero-content">
+          <div>
+            <div className="eyebrow"><Sparkles size={16} /> MongoDB powered risk intelligence</div>
+            <h1>Stunning Property SOV dashboard for insurance portfolios.</h1>
+            <p>
+              Track locations, total insured value, policies, claims, premiums, and renewal exposure from your MongoDB Atlas dataset.
+            </p>
+            <div className="hero-actions">
+              <a className="button primary" href="#portfolio">View Portfolio</a>
+              <a className="button secondary" href="#locations">Search SOV</a>
+            </div>
+          </div>
+          <div className="glass-panel">
+            <Database size={34} />
+            <p>Database</p>
+            <strong>property</strong>
+            <span>{loading ? 'Loading collections...' : 'Atlas connected through Express API'}</span>
+          </div>
+        </div>
+      </section>
+
+      {error && <div className="error">{error}</div>}
+
+      <section className="section stats" id="portfolio">
+        <StatCard icon={Building2} label="SOV Locations" value={formatNumber(dashboard?.totals?.locations)} note="property schedules" />
+        <StatCard icon={CircleDollarSign} label="Total Insured Value" value={formatMoney(dashboard?.totals?.totalInsuredValue)} note="building + contents + BI" />
+        <StatCard icon={ClipboardCheck} label="Policies" value={formatNumber(dashboard?.totals?.policies)} note="active and historical" />
+        <StatCard icon={Activity} label="Claims" value={formatNumber(dashboard?.totals?.claims)} note="loss history" />
+        <StatCard icon={Users} label="Clients" value={formatNumber(dashboard?.totals?.clients)} note="insured accounts" />
+      </section>
+
+      <section className="section split">
+        <div className="panel">
+          <h2>Line of business premium mix</h2>
+          <div className="bars">
+            {topLob.map((item) => {
+              const max = Math.max(...topLob.map((lob) => lob.premium));
+              return (
+                <div className="bar-row" key={item._id}>
+                  <span>{item._id}</span>
+                  <div><i style={{ width: `${(item.premium / max) * 100}%` }} /></div>
+                  <b>{formatMoney(item.premium)}</b>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="panel dark-panel">
+          <h2>Top states by insured value</h2>
+          <div className="state-list">
+            {(dashboard?.topStates || []).map((state) => (
+              <div key={state._id}>
+                <span>{state._id}</span>
+                <strong>{formatMoney(state.tiv)}</strong>
+                <small>{formatNumber(state.count)} locations</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><Sparkles size={16} /> Fake showcase records</p>
+            <h2>Featured properties added to the `property` collection</h2>
+          </div>
+        </div>
+        <div className="property-list">
+          {properties.map((property) => <PropertyCard key={property._id} property={property} />)}
+        </div>
+      </section>
+
+      <section className="section locations" id="locations">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><Search size={16} /> Real SOV data</p>
+            <h2>Search MongoDB SOV locations</h2>
+          </div>
+          <form onSubmit={handleSearch}>
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search city, state, occupancy..." />
+            <button>Search</button>
+          </form>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Building</th>
+                <th>City</th>
+                <th>Occupancy</th>
+                <th>Construction</th>
+                <th>TIV</th>
+              </tr>
+            </thead>
+            <tbody>
+              {locations.map((location) => (
+                <tr key={location._id}>
+                  <td>{location.building_name}</td>
+                  <td>{location.address?.city}, {location.address?.state}</td>
+                  <td>{location.occupancy}</td>
+                  <td>{location.construction_type}</td>
+                  <td>{formatMoney(location.values?.total_insured_value)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+createRoot(document.getElementById('root')).render(<App />);
+EOF
+
+cat > client/src/styles.css <<'EOF'
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+
+:root {
+  --bg: #f6f8ff;
+  --ink: #07111f;
+  --muted: #6d7890;
+  --card: rgba(255, 255, 255, 0.82);
+  --line: rgba(20, 31, 53, 0.1);
+  --blue: #2563eb;
+  --cyan: #06b6d4;
+  --purple: #7c3aed;
+  --shadow: 0 24px 80px rgba(16, 24, 40, 0.14);
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: Inter, system-ui, sans-serif;
+  background:
+    radial-gradient(circle at top left, rgba(37,99,235,.20), transparent 35%),
+    radial-gradient(circle at top right, rgba(124,58,237,.18), transparent 32%),
+    var(--bg);
+  color: var(--ink);
+}
+a { color: inherit; text-decoration: none; }
+main { min-height: 100vh; }
+
+.hero {
+  min-height: 680px;
+  padding: 28px clamp(20px, 5vw, 76px) 72px;
+  color: white;
+  background:
+    linear-gradient(120deg, rgba(3,7,18,.88), rgba(15,23,42,.78)),
+    url('https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1800&q=80') center/cover;
+  border-bottom-left-radius: 48px;
+  border-bottom-right-radius: 48px;
+  position: relative;
+  overflow: hidden;
+}
+.hero::after {
+  content: '';
+  position: absolute;
+  width: 520px;
+  height: 520px;
+  right: -180px;
+  top: 120px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(6,182,212,.45), rgba(124,58,237,.34));
+  filter: blur(8px);
+}
+nav, .hero-content, .section { position: relative; z-index: 1; }
+nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 1240px;
+  margin: 0 auto;
+}
+.brand { display: flex; gap: 10px; align-items: center; font-weight: 900; letter-spacing: -0.04em; font-size: 1.3rem; }
+nav a { border: 1px solid rgba(255,255,255,.24); padding: 12px 18px; border-radius: 999px; backdrop-filter: blur(18px); }
+.hero-content {
+  max-width: 1240px;
+  margin: 120px auto 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) 420px;
+  gap: 44px;
+  align-items: center;
+}
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; color: #b8f7ff; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; font-size: .78rem; }
+.eyebrow.dark { color: var(--blue); }
+h1 { font-size: clamp(3rem, 7vw, 6.8rem); line-height: .92; letter-spacing: -0.08em; margin: 18px 0; max-width: 900px; }
+.hero p { color: rgba(255,255,255,.75); font-size: 1.18rem; max-width: 680px; line-height: 1.8; }
+.hero-actions { display: flex; gap: 14px; margin-top: 34px; }
+.button { padding: 15px 22px; border-radius: 18px; font-weight: 800; }
+.primary { background: linear-gradient(135deg, var(--cyan), var(--blue)); box-shadow: 0 20px 55px rgba(37,99,235,.42); }
+.secondary { border: 1px solid rgba(255,255,255,.24); background: rgba(255,255,255,.09); }
+.glass-panel {
+  padding: 34px;
+  border-radius: 32px;
+  background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.20);
+  backdrop-filter: blur(22px);
+  box-shadow: var(--shadow);
+}
+.glass-panel p { margin: 18px 0 4px; }
+.glass-panel strong { font-size: 3rem; letter-spacing: -0.06em; display: block; }
+.glass-panel span { color: rgba(255,255,255,.72); }
+
+.section { max-width: 1240px; margin: 34px auto; padding: 0 clamp(20px, 4vw, 0px); }
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-top: -54px; }
+.stat-card, .panel, .property-card, .table-wrap {
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px);
+}
+.stat-card { border-radius: 26px; padding: 22px; display: flex; gap: 16px; align-items: flex-start; }
+.stat-icon { width: 46px; height: 46px; border-radius: 16px; display: grid; place-items: center; background: linear-gradient(135deg, rgba(37,99,235,.13), rgba(6,182,212,.18)); color: var(--blue); }
+.stat-card p { margin: 0 0 8px; color: var(--muted); font-weight: 700; }
+.stat-card strong { font-size: 1.55rem; letter-spacing: -0.05em; display: block; }
+.stat-card span { color: var(--muted); font-size: .86rem; }
+
+.split { display: grid; grid-template-columns: 1.2fr .8fr; gap: 22px; }
+.panel { border-radius: 30px; padding: 28px; }
+.panel h2, .section-heading h2 { font-size: clamp(1.8rem, 3vw, 3rem); letter-spacing: -0.07em; margin: 0 0 22px; }
+.dark-panel { background: linear-gradient(135deg, #07111f, #111b35); color: white; }
+.bars { display: grid; gap: 18px; }
+.bar-row { display: grid; grid-template-columns: 180px 1fr 110px; gap: 14px; align-items: center; font-size: .92rem; }
+.bar-row div { height: 12px; border-radius: 99px; background: #e6ebf5; overflow: hidden; }
+.bar-row i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), var(--cyan)); }
+.state-list { display: grid; gap: 12px; }
+.state-list div { display: grid; grid-template-columns: 42px 1fr auto; gap: 12px; align-items: center; padding: 13px 0; border-bottom: 1px solid rgba(255,255,255,.11); }
+.state-list span { color: #b8f7ff; font-weight: 900; }
+.state-list small { color: rgba(255,255,255,.58); }
+.section-heading { display: flex; justify-content: space-between; gap: 20px; align-items: end; margin-bottom: 22px; }
+.property-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.property-card { border-radius: 30px; overflow: hidden; }
+.property-art { height: 170px; padding: 20px; display: flex; justify-content: flex-end; align-items: flex-start; }
+.property-art span { color: white; font-weight: 900; background: rgba(255,255,255,.17); padding: 8px 12px; border-radius: 999px; }
+.property-body { padding: 22px; }
+.property-title { display: flex; justify-content: space-between; gap: 14px; }
+.property-title h3 { margin: 0; font-size: 1.35rem; letter-spacing: -0.05em; }
+.property-title p { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--muted); }
+.property-title b { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; background: #ecfeff; color: #0891b2; }
+.property-grid { margin: 20px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.property-grid span { padding: 12px; border-radius: 16px; background: #f3f6fc; color: var(--muted); font-size: .82rem; }
+.property-grid strong { display: block; color: var(--ink); margin-top: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips span { background: #eef2ff; color: #3730a3; padding: 8px 10px; border-radius: 999px; font-weight: 800; font-size: .75rem; }
+.locations form { display: flex; gap: 10px; }
+input { min-width: 300px; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; font: inherit; outline: none; }
+button { border: none; border-radius: 16px; padding: 14px 18px; font: inherit; font-weight: 900; color: white; background: var(--blue); cursor: pointer; }
+.table-wrap { border-radius: 24px; overflow: hidden; }
+table { width: 100%; border-collapse: collapse; background: white; }
+th, td { text-align: left; padding: 17px 20px; border-bottom: 1px solid #edf1f7; }
+th { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; background: #f8fbff; }
+.error { max-width: 1240px; margin: 20px auto; background: #fef2f2; color: #991b1b; padding: 18px; border-radius: 18px; }
+
+@media (max-width: 980px) {
+  .hero-content, .split { grid-template-columns: 1fr; }
+  .stats, .property-list { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+  .stats, .property-list { grid-template-columns: 1fr; }
+  .section-heading, .locations form { flex-direction: column; align-items: stretch; }
+  input { min-width: 0; width: 100%; }
+  .bar-row { grid-template-columns: 1fr; }
+  h1 { font-size: 3.4rem; }
+}
+EOF
+
+printf 'Project files created.\n'

@@ -1,0 +1,864 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Activity,
+  Building2,
+  Bot,
+  CircleDollarSign,
+  ClipboardCheck,
+  Globe2,
+  MapPin,
+  Search,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { ComposableMap, Geographies, Geography } from 'react-simple-maps';
+import { scaleQuantize } from 'd3-scale';
+import './styles.css';
+
+const API_BASE = import.meta.env.VITE_API_BASE || '';
+const US_TOPO_JSON = 'https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json';
+
+function formatMoney(value) {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(Number(value || 0));
+}
+
+function formatNumber(value) {
+  return new Intl.NumberFormat('en-US').format(Number(value || 0));
+}
+
+function useCountUp(value, duration = 900) {
+  const [display, setDisplay] = useState(0);
+
+  useEffect(() => {
+    const target = Number(value || 0);
+    const startTime = performance.now();
+
+    function tick(now) {
+      const progress = Math.min((now - startTime) / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplay(target * eased);
+      if (progress < 1) requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+  }, [value, duration]);
+
+  return display;
+}
+
+const chartColors = ['#175cd3', '#088ab2', '#6941c6', '#dc6803', '#039855', '#c01048', '#344054', '#b54708'];
+const mapExposureColors = ['#e0f2fe', '#bae6fd', '#7dd3fc', '#38bdf8', '#0ea5e9', '#2563eb', '#1e3a8a'];
+const stateNameToAbbr = {
+  Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE',
+  Florida: 'FL', Georgia: 'GA', Hawaii: 'HI', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY',
+  Louisiana: 'LA', Maine: 'ME', Maryland: 'MD', Massachusetts: 'MA', Michigan: 'MI', Minnesota: 'MN', Mississippi: 'MS', Missouri: 'MO',
+  Montana: 'MT', Nebraska: 'NE', Nevada: 'NV', 'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY',
+  'North Carolina': 'NC', 'North Dakota': 'ND', Ohio: 'OH', Oklahoma: 'OK', Oregon: 'OR', Pennsylvania: 'PA', 'Rhode Island': 'RI',
+  'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT', Vermont: 'VT', Virginia: 'VA', Washington: 'WA',
+  'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY', 'District of Columbia': 'DC',
+};
+
+function compactMoney(value) {
+  return new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(Number(value || 0));
+}
+
+function ChartTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+
+  return (
+    <div className="chart-tooltip">
+      {label && <strong>{label}</strong>}
+      {payload.map((item) => (
+        <p key={item.dataKey} style={{ color: item.color }}>
+          {item.name}: {item.dataKey?.toLowerCase().includes('count') ? formatNumber(item.value) : formatMoney(item.value)}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function ChartMetric({ label, value, tone = 'blue' }) {
+  return (
+    <div className={`chart-metric ${tone}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function ClaimsLegend({ data }) {
+  return (
+    <div className="claims-legend">
+      {data.map((item, index) => (
+        <div key={item.name}>
+          <i style={{ background: chartColors[index % chartColors.length] }} />
+          <span>{item.name}</span>
+          <b>{formatNumber(item.count)}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StatCard({ icon: Icon, label, value, note }) {
+  const animatedValue = useCountUp(value);
+  const isMoney = label.toLowerCase().includes('value');
+
+  return (
+    <article className="stat-card">
+      <div className="stat-icon">
+        <Icon size={22} />
+      </div>
+      <div>
+        <p>{label}</p>
+        <strong>{isMoney ? formatMoney(animatedValue) : formatNumber(animatedValue)}</strong>
+        <span>{note}</span>
+      </div>
+    </article>
+  );
+}
+
+function SkeletonCard() {
+  return (
+    <article className="stat-card skeleton-card">
+      <div className="skeleton-icon" />
+      <div>
+        <span className="skeleton-line short" />
+        <span className="skeleton-line large" />
+        <span className="skeleton-line" />
+      </div>
+    </article>
+  );
+}
+
+const suggestedQuestions = [
+  { label: 'Portfolio TIV', prompt: 'What is the total insured value?' },
+  { label: 'Top states', prompt: 'Top states by TIV' },
+  { label: 'Claims', prompt: 'Claims by status' },
+  { label: 'Policy lines', prompt: 'Policies by line of business' },
+  { label: 'CA locations', prompt: 'How many locations are in CA?' },
+  { label: 'Occupancies', prompt: 'Top occupancies' },
+];
+
+function PropertyCard({ property }) {
+  return (
+    <article className="property-card">
+      <div className="property-art" style={{ background: property.imageGradient }}>
+        <span>{property.state}</span>
+      </div>
+      <div className="property-body">
+        <div className="property-title">
+          <div>
+            <h3>{property.name}</h3>
+            <p>
+              <MapPin size={15} /> {property.city}, {property.state}
+            </p>
+          </div>
+          <b>{property.riskScore}</b>
+        </div>
+        <div className="property-grid">
+          <span>
+            TIV <strong>{formatMoney(property.totalInsuredValue)}</strong>
+          </span>
+          <span>
+            Premium <strong>{formatMoney(property.annualPremium)}</strong>
+          </span>
+          <span>
+            Sq Ft <strong>{formatNumber(property.squareFeet)}</strong>
+          </span>
+          <span>
+            Built <strong>{property.yearBuilt}</strong>
+          </span>
+        </div>
+        <div className="chips">
+          <span>{property.occupancy}</span>
+          <span>{property.floodZone}</span>
+          <span>{property.windZone}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function UsaExposureMap({ states }) {
+  const [hoveredState, setHoveredState] = useState(null);
+  const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
+  const exposureByState = useMemo(() => {
+    return Object.fromEntries((states || []).map((state) => [state.state, state]));
+  }, [states]);
+  const maxTiv = Math.max(...(states || []).map((state) => state.tiv), 1);
+  const colorScale = scaleQuantize().domain([0, maxTiv]).range(mapExposureColors);
+
+  return (
+    <div className="map-card">
+      <div className="chart-card-header">
+        <div>
+          <p>U.S. portfolio footprint</p>
+          <h3>Total insured value by state</h3>
+        </div>
+        <span>{hoveredState ? `${hoveredState.state} · ${formatMoney(hoveredState.tiv)}` : 'Hover states'}</span>
+      </div>
+      <div className="map-wrap">
+        {hoveredState && (
+          <div className="map-tooltip" style={{ left: tooltipPosition.x + 16, top: tooltipPosition.y + 16 }}>
+            <strong>{hoveredState.state}</strong>
+            <span>Total insured value</span>
+            <b>{formatMoney(hoveredState.tiv)}</b>
+            <small>{formatNumber(hoveredState.locations)} locations</small>
+          </div>
+        )}
+        <ComposableMap projection="geoAlbersUsa" width={980} height={560}>
+          <Geographies geography={US_TOPO_JSON}>
+            {({ geographies }) =>
+              geographies.map((geo) => {
+                const abbr = stateNameToAbbr[geo.properties.name];
+                const exposure = exposureByState[abbr];
+                const fill = exposure ? colorScale(exposure.tiv) : '#eef2f7';
+
+                return (
+                  <Geography
+                    key={geo.rsmKey}
+                    geography={geo}
+                    fill={fill}
+                    stroke="#ffffff"
+                    strokeWidth={0.75}
+                    onMouseEnter={(event) => {
+                      setHoveredState(exposure || { state: abbr || geo.properties.name, tiv: 0, locations: 0 });
+                      setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY });
+                    }}
+                    onMouseMove={(event) => setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY })}
+                    onMouseLeave={() => setHoveredState(null)}
+                    style={{
+                      default: { outline: 'none' },
+                      hover: { outline: 'none', fill: exposure ? '#0f3ea8' : '#d9e2ec', cursor: 'pointer' },
+                      pressed: { outline: 'none' },
+                    }}
+                  />
+                );
+              })
+            }
+          </Geographies>
+        </ComposableMap>
+      </div>
+      <div className="map-legend">
+        <span>Lower TIV</span>
+        <div>{mapExposureColors.map((color) => <i key={color} style={{ background: color }} />)}</div>
+        <span>Higher TIV</span>
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [session, setSession] = useState(() => {
+    const token = localStorage.getItem('propertySovToken');
+    const user = localStorage.getItem('propertySovUser');
+    return token && user ? { token, user: JSON.parse(user) } : null;
+  });
+  const [loginForm, setLoginForm] = useState({ email: 'admin@propertysov.com', password: 'Property@123' });
+  const [loginError, setLoginError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [dashboard, setDashboard] = useState(null);
+  const [properties, setProperties] = useState([]);
+  const [locations, setLocations] = useState([]);
+  const [countries, setCountries] = useState([]);
+  const [insights, setInsights] = useState(null);
+  const [selectedCountry, setSelectedCountry] = useState('USA');
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [error, setError] = useState('');
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const chatMessagesRef = useRef(null);
+  const [chatMessages, setChatMessages] = useState([
+    { role: 'assistant', content: 'Hi, I can answer questions about portfolio TIV, premiums, claims, policies, clients, locations, states, and occupancies.' },
+  ]);
+
+  useEffect(() => {
+    if (chatMessagesRef.current) {
+      chatMessagesRef.current.scrollTop = chatMessagesRef.current.scrollHeight;
+    }
+  }, [chatMessages, chatLoading, chatOpen]);
+
+  async function apiFetch(path, options = {}) {
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
+      ...(options.headers || {}),
+    };
+
+    return fetch(`${API_BASE}${path}`, { ...options, headers });
+  }
+
+  async function handleLogin(event) {
+    event.preventDefault();
+    setLoginError('');
+    setLoginLoading(true);
+
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(loginForm),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Login failed');
+      }
+
+      localStorage.setItem('propertySovToken', data.token);
+      localStorage.setItem('propertySovUser', JSON.stringify(data.user));
+      setSession({ token: data.token, user: data.user });
+    } catch (err) {
+      setLoginError(err.message);
+    } finally {
+      setLoginLoading(false);
+    }
+  }
+
+  function handleLogout() {
+    localStorage.removeItem('propertySovToken');
+    localStorage.removeItem('propertySovUser');
+    setSession(null);
+    setDashboard(null);
+    setProperties([]);
+    setLocations([]);
+  }
+
+  async function loadLocations(query = '') {
+    const params = new URLSearchParams({ limit: '8' });
+    if (query) params.set('search', query);
+    if (selectedCountry) params.set('country', selectedCountry);
+    const response = await apiFetch(`/api/sov-locations?${params}`);
+    const data = await response.json();
+    setLocations(data.items || []);
+  }
+
+  async function loadCountries() {
+    const response = await apiFetch('/api/countries');
+    if (!response.ok) return;
+    const data = await response.json();
+    setCountries(data);
+    if (data?.[0]?.code && !selectedCountry) setSelectedCountry(data[0].code);
+  }
+
+  async function loadDashboardData({ showRefreshing = false } = {}) {
+    if (!session?.token) return;
+
+    try {
+      setError('');
+      if (showRefreshing) setRefreshing(true);
+      else setLoading(true);
+
+      const [dashboardRes, propertiesRes] = await Promise.all([
+        apiFetch('/api/dashboard'),
+        apiFetch('/api/properties'),
+      ]);
+
+      if (!dashboardRes.ok || !propertiesRes.ok) {
+        if (dashboardRes.status === 401 || propertiesRes.status === 401) {
+          handleLogout();
+          throw new Error('Your session expired. Please sign in again.');
+        }
+        throw new Error('Could not load API data. Start the backend with npm run server.');
+      }
+
+      setDashboard(await dashboardRes.json());
+      setProperties(await propertiesRes.json());
+      const insightsRes = await apiFetch('/api/insights');
+      if (insightsRes.ok) setInsights(await insightsRes.json());
+      await loadCountries();
+      await loadLocations();
+      setLastUpdated(new Date());
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }
+
+  useEffect(() => {
+    loadDashboardData();
+  }, [session?.token, selectedCountry]);
+
+  const topLob = useMemo(() => dashboard?.lobBreakdown?.slice(0, 5) || [], [dashboard]);
+  const lobChart = useMemo(
+    () => (dashboard?.lobBreakdown || []).map((item) => ({ name: item._id, premium: item.premium, policies: item.count })),
+    [dashboard]
+  );
+  const stateChart = useMemo(
+    () => (dashboard?.topStates || []).map((item) => ({ state: item._id, tiv: item.tiv, locations: item.count })),
+    [dashboard]
+  );
+  const claimsChart = useMemo(
+    () => (dashboard?.claimStatus || []).map((item) => ({ name: item._id, count: item.count, amount: item.amount })),
+    [dashboard]
+  );
+  const totalClaimAmount = useMemo(() => claimsChart.reduce((sum, item) => sum + Number(item.amount || 0), 0), [claimsChart]);
+  const topState = stateChart[0];
+  const topLobItem = lobChart[0];
+
+  async function handleSearch(event) {
+    event.preventDefault();
+    await loadLocations(search);
+  }
+
+  function downloadSovCsv() {
+    // Use fetch so we can send Authorization header, then trigger browser download.
+    apiFetch(`/api/export/sov-locations.csv?country=${encodeURIComponent(selectedCountry || '')}`)
+      .then((response) => response.blob())
+      .then((blob) => {
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = `sov-locations-${selectedCountry || 'all'}.csv`;
+        link.click();
+        URL.revokeObjectURL(objectUrl);
+      });
+  }
+
+  async function sendChatMessage(message) {
+    const prompt = String(message || chatInput).trim();
+    if (!prompt) return;
+
+    setChatInput('');
+    setChatMessages((items) => [...items, { role: 'user', content: prompt }]);
+    setChatLoading(true);
+
+    try {
+      const response = await apiFetch('/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message: prompt }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) throw new Error(data.message || 'Chat request failed');
+
+      setChatMessages((items) => [...items, { role: 'assistant', content: data.answer }]);
+    } catch (err) {
+      setChatMessages((items) => [...items, { role: 'assistant', content: err.message }]);
+    } finally {
+      setChatLoading(false);
+    }
+  }
+
+  function clearChat() {
+    setChatMessages([
+      { role: 'assistant', content: 'Chat cleared. Ask me about portfolio exposure, claims, premiums, SOV locations, or policy lines.' },
+    ]);
+  }
+
+  if (!session) {
+    return (
+      <main className="login-shell">
+        <section className="login-panel">
+          <div className="login-brand">
+            <div className="brand-mark"><ShieldCheck size={22} /></div>
+            <div>
+              <strong>Property SOV</strong>
+              <span>Secure portfolio access</span>
+            </div>
+          </div>
+          <h1>Sign in to continue</h1>
+          <p>Access portfolio analytics, SOV locations, property risk profiles, and claims intelligence.</p>
+
+          <form className="login-form" onSubmit={handleLogin}>
+            <label>
+              Email
+              <input
+                value={loginForm.email}
+                onChange={(event) => setLoginForm((form) => ({ ...form, email: event.target.value }))}
+                type="email"
+                autoComplete="email"
+              />
+            </label>
+            <label>
+              Password
+              <input
+                value={loginForm.password}
+                onChange={(event) => setLoginForm((form) => ({ ...form, password: event.target.value }))}
+                type="password"
+                autoComplete="current-password"
+              />
+            </label>
+            {loginError && <div className="login-error">{loginError}</div>}
+            <button type="submit" disabled={loginLoading}>{loginLoading ? 'Signing in...' : 'Sign in'}</button>
+          </form>
+          <div className="demo-credentials">
+            Demo account: <b>admin@propertysov.com</b> / <b>Property@123</b>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <div className="brand-mark"><ShieldCheck size={20} /></div>
+          <div>
+            <strong>Property SOV</strong>
+            <span>Risk Platform</span>
+          </div>
+        </div>
+        <div className="sidebar-section-label">Workspace</div>
+        <a className="side-link active" href="#portfolio"><Building2 size={18} /> Portfolio</a>
+        <a className="side-link" href="#analytics"><Activity size={18} /> Analytics</a>
+        <a className="side-link" href="#locations"><Search size={18} /> Locations</a>
+        <a className="side-link" href="#profiles"><ShieldCheck size={18} /> Risk Profiles</a>
+      </aside>
+
+      <div className="workspace">
+        <header className="topbar">
+          <div>
+            <span className="breadcrumb">Insurance / Property / SOV</span>
+            <h1>Portfolio Dashboard</h1>
+          </div>
+          <div className="topbar-actions">
+            <span>{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Preparing workspace'}</span>
+            <button className="button ghost-button" type="button" onClick={() => loadDashboardData({ showRefreshing: true })} disabled={refreshing}>{refreshing ? 'Refreshing...' : 'Refresh'}</button>
+            <span>{session.user?.fullName || session.user?.email}</span>
+            <button className="button ghost-button" type="button" onClick={handleLogout}>Logout</button>
+            <a className="button primary" href="#analytics">View Analytics</a>
+          </div>
+        </header>
+
+        <section className="page-summary">
+          <p>
+            Operational view of insured values, policy performance, claim severity, geographic exposure, and scheduled location risk.
+          </p>
+        </section>
+
+        <section className="section country-control-section">
+          <div className="country-control">
+            <div>
+              <p className="eyebrow dark"><Globe2 size={16} /> Country scope</p>
+              <h2>Geographic portfolio selection</h2>
+              <span>Select a geography to scope portfolio locations, exposure analytics, and map views.</span>
+            </div>
+            <div className="country-picker">
+              <select value={selectedCountry} onChange={(event) => setSelectedCountry(event.target.value)}>
+                {countries.map((country) => (
+                  <option key={country.code} value={country.code}>{country.name}</option>
+                ))}
+              </select>
+              <div className="country-summary">
+                <strong>{selectedCountry || 'No country selected'}</strong>
+                <small>{formatNumber(countries.find((country) => country.code === selectedCountry)?.locations)} locations · {formatMoney(countries.find((country) => country.code === selectedCountry)?.tiv)}</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      {error && <div className="error">{error}</div>}
+
+      <section className="section stats" id="portfolio">
+        {loading ? (
+          Array.from({ length: 5 }).map((_, index) => <SkeletonCard key={index} />)
+        ) : (
+          <>
+            <StatCard icon={Building2} label="SOV Locations" value={dashboard?.totals?.locations} note="property schedules" />
+            <StatCard icon={CircleDollarSign} label="Total Insured Value" value={dashboard?.totals?.totalInsuredValue} note="building + contents + BI" />
+            <StatCard icon={ClipboardCheck} label="Policies" value={dashboard?.totals?.policies} note="active and historical" />
+            <StatCard icon={Activity} label="Claims" value={dashboard?.totals?.claims} note="loss history" />
+            <StatCard icon={Users} label="Clients" value={dashboard?.totals?.clients} note="insured accounts" />
+          </>
+        )}
+      </section>
+
+      <section className="section insights-section">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><Bot size={16} /> Portfolio intelligence</p>
+            <h2>Portfolio risk signals and recommended actions</h2>
+          </div>
+          <button className="button ghost-button" type="button" onClick={downloadSovCsv}>Export SOV CSV</button>
+        </div>
+        <div className="insight-grid">
+          {(insights?.cards || []).map((card) => (
+            <article className="insight-card" key={card.type}>
+              <div className="insight-card-top">
+                <span>{card.type}</span>
+                <b className={`severity ${card.severity.toLowerCase()}`}>{card.severity}</b>
+              </div>
+              <h3>{card.title}</h3>
+              <strong>{card.value}</strong>
+              <p>{card.recommendation}</p>
+            </article>
+          ))}
+          {!insights && Array.from({ length: 4 }).map((_, index) => <SkeletonCard key={index} />)}
+        </div>
+      </section>
+
+      <section className="section split">
+        <div className="panel">
+          <h2>Line of business premium mix</h2>
+          <div className="bars">
+            {topLob.map((item) => {
+              const max = Math.max(...topLob.map((lob) => lob.premium), 1);
+              return (
+                <div className="bar-row" key={item._id}>
+                  <span>{item._id}</span>
+                  <div><i style={{ width: `${(item.premium / max) * 100}%` }} /></div>
+                  <b>{formatMoney(item.premium)}</b>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="panel dark-panel">
+          <h2>Top states by insured value</h2>
+          <div className="state-list">
+            {(dashboard?.topStates || []).map((state) => (
+              <div key={state._id}>
+                <span>{state._id}</span>
+                <strong>{formatMoney(state.tiv)}</strong>
+                <small>{formatNumber(state.count)} locations</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="section charts-section" id="analytics">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><Activity size={16} /> Executive analytics</p>
+            <h2>Premium, claim, and geographic exposure analytics</h2>
+          </div>
+        </div>
+
+        <div className="chart-metrics-row">
+          <ChartMetric label="Total annual premium" value={formatMoney(dashboard?.totals?.annualPremium)} tone="blue" />
+          <ChartMetric label="Total insured value" value={formatMoney(dashboard?.totals?.totalInsuredValue)} tone="green" />
+          <ChartMetric label="Claim severity" value={formatMoney(totalClaimAmount)} tone="purple" />
+          <ChartMetric label="Largest state exposure" value={topState ? `${topState.state} · ${formatMoney(topState.tiv)}` : '—'} tone="orange" />
+        </div>
+
+        {loading ? (
+          <div className="map-card dynamic-placeholder"><div className="pulse-dot" /> Loading geographic exposure...</div>
+        ) : selectedCountry === 'USA' ? (
+          <UsaExposureMap states={stateChart} />
+        ) : (
+          <div className="map-card empty-map-card">
+            <Globe2 size={36} />
+            <h3>No map configured for {selectedCountry}</h3>
+            <p>When SOV locations for this country are added, this panel can render a country-specific exposure map.</p>
+          </div>
+        )}
+
+        <div className="charts-grid">
+          <div className="chart-card chart-card-wide">
+            <div className="chart-card-header">
+              <div>
+                <p>Premium concentration</p>
+                <h3>Annual premium by line of business</h3>
+                <small>Ranked view of premium contribution by portfolio segment.</small>
+              </div>
+              <span>{topLobItem ? `${topLobItem.name} leads` : 'Portfolio'}</span>
+            </div>
+            <ResponsiveContainer width="100%" height={330}>
+              <BarChart data={lobChart} margin={{ top: 18, right: 18, left: 8, bottom: 54 }}>
+                <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="rgba(102,112,133,.18)" />
+                <XAxis dataKey="name" angle={-24} textAnchor="end" interval={0} tick={{ fill: '#64748b', fontSize: 12 }} />
+                <YAxis tickFormatter={compactMoney} tick={{ fill: '#64748b', fontSize: 12 }} />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="premium" name="Premium" radius={[14, 14, 0, 0]}>
+                  {lobChart.map((entry, index) => <Cell key={entry.name} fill={chartColors[index % chartColors.length]} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="chart-card">
+            <div className="chart-card-header compact">
+              <div>
+                <p>Claims operations</p>
+                <h3>Claims by status</h3>
+                <small>Distribution of claim inventory across operational states.</small>
+              </div>
+            </div>
+            <ResponsiveContainer width="100%" height={250}>
+              <PieChart>
+                <Pie data={claimsChart} dataKey="count" nameKey="name" innerRadius={74} outerRadius={118} paddingAngle={4}>
+                  {claimsChart.map((entry, index) => <Cell key={entry.name} fill={chartColors[index % chartColors.length]} />)}
+                </Pie>
+                <Tooltip content={<ChartTooltip />} />
+              </PieChart>
+            </ResponsiveContainer>
+            <ClaimsLegend data={claimsChart} />
+          </div>
+
+          <div className="chart-card chart-card-wide">
+            <div className="chart-card-header">
+              <div>
+                <p>Geographic exposure</p>
+                <h3>Top states by total insured value</h3>
+                <small>Exposure ranking based on scheduled location values.</small>
+              </div>
+              <span>{formatNumber(dashboard?.totals?.locations)} locations</span>
+            </div>
+            <ResponsiveContainer width="100%" height={320}>
+              <AreaChart data={stateChart} margin={{ top: 18, right: 24, left: 8, bottom: 8 }}>
+                <defs>
+                  <linearGradient id="tivGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#2563eb" stopOpacity={0.45} />
+                    <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(100,116,139,.2)" />
+                <XAxis dataKey="state" tick={{ fill: '#64748b', fontSize: 12 }} />
+                <YAxis tickFormatter={compactMoney} tick={{ fill: '#64748b', fontSize: 12 }} />
+                <Tooltip content={<ChartTooltip />} />
+                <Area type="monotone" dataKey="tiv" name="Total Insured Value" stroke="#2563eb" strokeWidth={4} fill="url(#tivGradient)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="chart-card">
+            <div className="chart-card-header compact">
+              <div>
+                <p>Claim severity</p>
+                <h3>Loss amount by status</h3>
+                <small>Severity view using aggregate claim amount by status.</small>
+              </div>
+            </div>
+            <ResponsiveContainer width="100%" height={320}>
+              <BarChart data={claimsChart} layout="vertical" margin={{ top: 12, right: 22, left: 42, bottom: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgba(100,116,139,.2)" />
+                <XAxis type="number" tickFormatter={compactMoney} tick={{ fill: '#64748b', fontSize: 12 }} />
+                <YAxis type="category" dataKey="name" tick={{ fill: '#64748b', fontSize: 12 }} width={82} />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="amount" name="Claim Amount" radius={[0, 14, 14, 0]} fill="#7c3aed" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </section>
+
+      <section className="section" id="profiles">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><ShieldCheck size={16} /> Curated portfolio records</p>
+            <h2>Featured property risk profiles</h2>
+          </div>
+        </div>
+        <div className="property-list">
+          {properties.map((property) => <PropertyCard key={property._id} property={property} />)}
+        </div>
+      </section>
+
+      <section className="section locations" id="locations">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow dark"><Search size={16} /> Location intelligence</p>
+            <h2>Search scheduled property locations {selectedCountry ? `in ${selectedCountry}` : ''}</h2>
+          </div>
+          <form onSubmit={handleSearch}>
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search city, state, occupancy..." />
+            <button>Search</button>
+          </form>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Building</th>
+                <th>City</th>
+                <th>Occupancy</th>
+                <th>Construction</th>
+                <th>TIV</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                Array.from({ length: 5 }).map((_, index) => (
+                  <tr key={index} className="table-skeleton-row"><td colSpan="5"><span /></td></tr>
+                ))
+              ) : locations.map((location) => (
+                <tr key={location._id}>
+                  <td>{location.building_name}</td>
+                  <td>{location.address?.city}, {location.address?.state}</td>
+                  <td>{location.occupancy}</td>
+                  <td>{location.construction_type}</td>
+                  <td>{formatMoney(location.values?.total_insured_value)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+        <div className={`chatbot ${chatOpen ? 'open' : ''}`}>
+          {chatOpen && (
+            <section className="chat-panel">
+              <div className="chat-header">
+                <div>
+                  <strong>Portfolio Assistant</strong>
+                  <span>MongoDB portfolio intelligence</span>
+                </div>
+                <div className="chat-header-actions">
+                  <button type="button" onClick={clearChat}>Clear</button>
+                  <button type="button" onClick={() => setChatOpen(false)}><X size={18} /></button>
+                </div>
+              </div>
+              <div className="chat-suggestions">
+                {suggestedQuestions.map((question) => (
+                  <button key={question.label} type="button" onClick={() => sendChatMessage(question.prompt)} disabled={chatLoading}>{question.label}</button>
+                ))}
+              </div>
+              <div className="chat-messages" ref={chatMessagesRef}>
+                {chatMessages.map((message, index) => (
+                  <div key={index} className={`chat-message ${message.role}`}>
+                    <span>{message.role === 'assistant' ? 'Assistant' : 'You'}</span>
+                    <p>{message.content}</p>
+                  </div>
+                ))}
+                {chatLoading && <div className="chat-message assistant typing"><span>Assistant</span><p>Analyzing MongoDB data...</p></div>}
+              </div>
+              <form className="chat-input" onSubmit={(event) => { event.preventDefault(); sendChatMessage(); }}>
+                <input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Ask about claims, policies, TIV..." />
+                <button type="submit" disabled={chatLoading || !chatInput.trim()}>{chatLoading ? '...' : 'Send'}</button>
+              </form>
+            </section>
+          )}
+          <button className="chat-launcher" type="button" onClick={() => setChatOpen((open) => !open)}>
+            <Bot size={22} />
+            Ask Data
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+createRoot(document.getElementById('root')).render(<App />);

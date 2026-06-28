@@ -29,7 +29,8 @@ import {
   YAxis,
 } from 'recharts';
 import { ComposableMap, Geographies, Geography } from 'react-simple-maps';
-import { scaleQuantize } from 'd3-scale';
+import { scaleSequential } from 'd3-scale';
+import { interpolateYlOrRd } from 'd3-scale-chromatic';
 import './styles.css';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '';
@@ -69,7 +70,58 @@ function useCountUp(value, duration = 900) {
 }
 
 const chartColors = ['#175cd3', '#088ab2', '#6941c6', '#dc6803', '#039855', '#c01048', '#344054', '#b54708'];
-const mapExposureColors = ['#e0f2fe', '#bae6fd', '#7dd3fc', '#38bdf8', '#0ea5e9', '#2563eb', '#1e3a8a'];
+const fakeUsaMapStates = [
+  { state: 'CA', tiv: 184000000, locations: 42 },
+  { state: 'TX', tiv: 156500000, locations: 36 },
+  { state: 'FL', tiv: 133200000, locations: 29 },
+  { state: 'NY', tiv: 121800000, locations: 24 },
+  { state: 'IL', tiv: 101400000, locations: 19 },
+  { state: 'PA', tiv: 93200000, locations: 17 },
+  { state: 'GA', tiv: 87600000, locations: 15 },
+  { state: 'NC', tiv: 84500000, locations: 14 },
+  { state: 'NJ', tiv: 79200000, locations: 13 },
+  { state: 'VA', tiv: 74800000, locations: 12 },
+  { state: 'WA', tiv: 72100000, locations: 12 },
+  { state: 'CO', tiv: 68300000, locations: 11 },
+  { state: 'AZ', tiv: 65100000, locations: 11 },
+  { state: 'OH', tiv: 61400000, locations: 10 },
+  { state: 'TN', tiv: 57800000, locations: 9 },
+  { state: 'MI', tiv: 55200000, locations: 9 },
+  { state: 'MO', tiv: 51700000, locations: 8 },
+  { state: 'MN', tiv: 49300000, locations: 8 },
+  { state: 'MA', tiv: 46800000, locations: 7 },
+  { state: 'IN', tiv: 44500000, locations: 7 },
+  { state: 'OR', tiv: 42100000, locations: 7 },
+  { state: 'SC', tiv: 39600000, locations: 6 },
+  { state: 'MD', tiv: 37400000, locations: 6 },
+  { state: 'WI', tiv: 35200000, locations: 6 },
+  { state: 'NV', tiv: 33100000, locations: 5 },
+  { state: 'LA', tiv: 30900000, locations: 5 },
+  { state: 'KY', tiv: 28800000, locations: 5 },
+  { state: 'OK', tiv: 26700000, locations: 4 },
+  { state: 'UT', tiv: 24600000, locations: 4 },
+  { state: 'CT', tiv: 22500000, locations: 4 },
+  { state: 'IA', tiv: 20400000, locations: 4 },
+  { state: 'KS', tiv: 18600000, locations: 3 },
+  { state: 'AL', tiv: 16900000, locations: 3 },
+  { state: 'AR', tiv: 15400000, locations: 3 },
+  { state: 'NM', tiv: 14100000, locations: 2 },
+  { state: 'NE', tiv: 12900000, locations: 2 },
+  { state: 'MS', tiv: 10800000, locations: 2 },
+  { state: 'ID', tiv: 9800000, locations: 2 },
+  { state: 'NH', tiv: 8900000, locations: 2 },
+  { state: 'ME', tiv: 8200000, locations: 2 },
+  { state: 'RI', tiv: 7600000, locations: 1 },
+  { state: 'MT', tiv: 7100000, locations: 1 },
+  { state: 'DE', tiv: 6700000, locations: 1 },
+  { state: 'WV', tiv: 6200000, locations: 1 },
+  { state: 'SD', tiv: 5800000, locations: 1 },
+  { state: 'ND', tiv: 5400000, locations: 1 },
+  { state: 'VT', tiv: 4900000, locations: 1 },
+  { state: 'AK', tiv: 4300000, locations: 1 },
+  { state: 'HI', tiv: 3900000, locations: 1 },
+  { state: 'DC', tiv: 3400000, locations: 1 },
+];
 const stateNameToAbbr = {
   Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE',
   Florida: 'FL', Georgia: 'GA', Hawaii: 'HI', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY',
@@ -209,11 +261,15 @@ function PropertyCard({ property }) {
 function UsaExposureMap({ states }) {
   const [hoveredState, setHoveredState] = useState(null);
   const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
-  const exposureByState = useMemo(() => {
-    return Object.fromEntries((states || []).map((state) => [state.state, state]));
-  }, [states]);
-  const maxTiv = Math.max(...(states || []).map((state) => state.tiv), 1);
-  const colorScale = scaleQuantize().domain([0, maxTiv]).range(mapExposureColors);
+  const [showLabels, setShowLabels] = useState(true);
+  const mapData = useMemo(() => (states?.length ? states : fakeUsaMapStates), [states]);
+  const exposureByState = useMemo(() => Object.fromEntries(mapData.map((state) => [state.state, state])), [mapData]);
+  const maxTiv = Math.max(...mapData.map((state) => state.tiv), 1);
+  const colorScale = useMemo(
+    () => scaleSequential(interpolateYlOrRd).domain([0, maxTiv]),
+    [maxTiv]
+  );
+  const topLabels = useMemo(() => [...mapData].sort((a, b) => b.tiv - a.tiv).slice(0, 5), [mapData]);
 
   return (
     <div className="map-card">
@@ -222,9 +278,22 @@ function UsaExposureMap({ states }) {
           <p>U.S. portfolio footprint</p>
           <h3>Total insured value by state</h3>
         </div>
-        <span>{hoveredState ? `${hoveredState.state} · ${formatMoney(hoveredState.tiv)}` : 'Hover states'}</span>
+        <button className="map-toggle" type="button" onClick={() => setShowLabels((value) => !value)}>
+          {showLabels ? 'Hide labels' : 'Show labels'}
+        </button>
+          <span>{hoveredState ? `${hoveredState.state} · ${formatMoney(hoveredState.tiv)}` : 'Hover states'}</span>
       </div>
       <div className="map-wrap">
+        {showLabels && (
+          <div className="map-label-layer">
+            {topLabels.map((state) => (
+              <div key={state.state} className="map-label">
+                <strong>{state.state}</strong>
+                <span>{formatMoney(state.tiv)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {hoveredState && (
           <div className="map-tooltip" style={{ left: tooltipPosition.x + 16, top: tooltipPosition.y + 16 }}>
             <strong>{hoveredState.state}</strong>
@@ -235,7 +304,7 @@ function UsaExposureMap({ states }) {
         )}
         <ComposableMap projection="geoAlbersUsa" width={980} height={560}>
           <Geographies geography={US_TOPO_JSON}>
-            {({ geographies }) =>
+              {({ geographies }) =>
               geographies.map((geo) => {
                 const abbr = stateNameToAbbr[geo.properties.name];
                 const exposure = exposureByState[abbr];
@@ -256,7 +325,7 @@ function UsaExposureMap({ states }) {
                     onMouseLeave={() => setHoveredState(null)}
                     style={{
                       default: { outline: 'none' },
-                      hover: { outline: 'none', fill: exposure ? '#0f3ea8' : '#d9e2ec', cursor: 'pointer' },
+                      hover: { outline: 'none', fill: exposure ? '#0f172a' : '#d9e2ec', cursor: 'pointer' },
                       pressed: { outline: 'none' },
                     }}
                   />
@@ -266,13 +335,35 @@ function UsaExposureMap({ states }) {
           </Geographies>
         </ComposableMap>
       </div>
-      <div className="map-legend">
-        <span>Lower TIV</span>
-        <div>{mapExposureColors.map((color) => <i key={color} style={{ background: color }} />)}</div>
-        <span>Higher TIV</span>
+      <div className="map-legend heatmap-legend">
+        <span>Low TIV{states?.length ? '' : ' (demo data)'}</span>
+        <div>
+          <i style={{ background: colorScale(maxTiv * 0.05) }} />
+          <i style={{ background: colorScale(maxTiv * 0.25) }} />
+          <i style={{ background: colorScale(maxTiv * 0.5) }} />
+          <i style={{ background: colorScale(maxTiv * 0.75) }} />
+          <i style={{ background: colorScale(maxTiv) }} />
+        </div>
+        <span>High TIV</span>
       </div>
     </div>
   );
+}
+
+function normalizeMapStates(states = []) {
+  return states
+    .map((state) => ({
+      state: String(state.state || state._id || '').trim(),
+      tiv: Number(state.tiv || 0),
+      locations: Number(state.locations || state.count || 0),
+    }))
+    .filter((state) => state.state);
+}
+
+function buildFallbackMapStates(sourceStates = []) {
+  const normalized = normalizeMapStates(sourceStates);
+  if (normalized.length) return normalized;
+  return fakeUsaMapStates;
 }
 
 function App() {
@@ -413,7 +504,12 @@ function App() {
       setProperties(await propertiesRes.json());
       if (copeRes.ok) setCopeOverview(await copeRes.json());
       if (catRes.ok) setCatOverview(await catRes.json());
-      if (mapStatesRes.ok) setMapStates((await mapStatesRes.json()).states || []);
+      if (mapStatesRes.ok) {
+        const mapPayload = await mapStatesRes.json();
+        setMapStates(buildFallbackMapStates(mapPayload.states));
+      } else {
+        setMapStates(buildFallbackMapStates());
+      }
       const insightsRes = await apiFetch('/api/insights');
       if (insightsRes.ok) setInsights(await insightsRes.json());
       await loadCountries();

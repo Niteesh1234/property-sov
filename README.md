@@ -111,3 +111,9 @@ Important: Do not commit `server/.env`. Add the same values in Vercel instead.
 
 - Real imported data: `clients`, `policies`, `sov_locations`, `claims`, `premiums`, `quotes`, `renewals`, `commissions`, `brokers`, `carriers`, `users`
 - Fake showcase data: `property`
+
+## Demo seeding scripts
+
+- `npm run seed:fake` seeds showcase property records.
+- `npm run seed:extra-map` adds extra U.S. map exposure records.
+- `npm run seed:worldwide` bulk-inserts worldwide demo SOV locations into `sov_locations`.

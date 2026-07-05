@@ -5,6 +5,7 @@ import { closeDb, getDb } from '../src/db.js';
 const properties = [
   {
     _id: 'aurora-tower',
+    country: 'USA',
     type: 'showcase-property',
     name: 'Aurora Tower',
     city: 'New York',
@@ -24,6 +25,7 @@ const properties = [
   },
   {
     _id: 'sunset-logistics',
+    country: 'USA',
     type: 'showcase-property',
     name: 'Sunset Logistics Park',
     city: 'Dallas',
@@ -43,6 +45,7 @@ const properties = [
   },
   {
     _id: 'pacific-haven',
+    country: 'USA',
     type: 'showcase-property',
     name: 'Pacific Haven Resort',
     city: 'San Diego',
@@ -62,6 +65,7 @@ const properties = [
   },
   {
     _id: 'greenline-medical',
+    country: 'USA',
     type: 'showcase-property',
     name: 'Greenline Medical Campus',
     city: 'Chicago',
@@ -81,6 +85,7 @@ const properties = [
   },
   {
     _id: 'canyon-retail',
+    country: 'USA',
     type: 'showcase-property',
     name: 'Canyon Ridge Retail Village',
     city: 'Phoenix',
@@ -100,6 +105,7 @@ const properties = [
   },
   {
     _id: 'atlantic-cold',
+    country: 'USA',
     type: 'showcase-property',
     name: 'Atlantic Cold Storage Hub',
     city: 'Miami',

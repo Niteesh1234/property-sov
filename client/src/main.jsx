@@ -28,9 +28,51 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ComposableMap, Geographies, Geography } from 'react-simple-maps';
+import { ComposableMap, Geographies, Geography, Marker } from 'react-simple-maps';
+const WORLD_TOPO_JSON = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json';
+
+const bubbleCoords = {
+  USA: [-98.5795, 39.8283],
+  Canada: [-106.3468, 56.1304],
+  Mexico: [-102.5528, 23.6345],
+  Brazil: [-51.9253, -14.235],
+  'United Kingdom': [-3.435973, 55.378051],
+  Germany: [10.4515, 51.1657],
+  France: [2.2137, 46.2276],
+  Spain: [-3.7492, 40.4637],
+  Italy: [12.5674, 41.8719],
+  Netherlands: [5.2913, 52.1326],
+  Australia: [133.7751, -25.2744],
+  Japan: [138.2529, 36.2048],
+  Singapore: [103.8198, 1.3521],
+  UAE: [53.8478, 23.4241],
+  India: [78.9629, 20.5937],
+  'South Africa': [22.9375, -30.5595],
+  Belgium: [4.4699, 50.5039],
+  Switzerland: [8.2275, 46.8182],
+  Sweden: [18.6435, 60.1282],
+  Norway: [8.4689, 60.472],
+  Denmark: [9.5018, 56.2639],
+  Ireland: [-8.2439, 53.4129],
+  'South Korea': [127.7669, 35.9078],
+  China: [104.1954, 35.8617],
+  'Hong Kong': [114.1694, 22.3193],
+  Malaysia: [101.9758, 4.2105],
+  Thailand: [100.9925, 15.87],
+  Philippines: [121.774, 12.8797],
+  Indonesia: [113.9213, -0.7893],
+  Argentina: [-63.6167, -38.4161],
+  Chile: [-71.543, -35.6751],
+  Colombia: [-74.2973, 4.5709],
+  Peru: [-75.0152, -9.19],
+  'Saudi Arabia': [45.0792, 23.8859],
+  Egypt: [30.8025, 26.8206],
+  Nigeria: [8.6753, 9.082],
+  Kenya: [37.9062, -0.0236],
+  Turkey: [35.2433, 38.9637],
+};
 import { scaleSequential } from 'd3-scale';
-import { interpolateYlOrRd } from 'd3-scale-chromatic';
+import { interpolateTurbo, interpolateYlOrRd } from 'd3-scale-chromatic';
 import './styles.css';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '';
@@ -350,6 +392,243 @@ function UsaExposureMap({ states }) {
   );
 }
 
+const fakeWorldMapCountries = [
+  { country: 'USA', tiv: 312000000, locations: 88 },
+  { country: 'Canada', tiv: 198000000, locations: 41 },
+  { country: 'United Kingdom', tiv: 176000000, locations: 38 },
+  { country: 'Germany', tiv: 168000000, locations: 36 },
+  { country: 'France', tiv: 151000000, locations: 33 },
+  { country: 'Japan', tiv: 142000000, locations: 31 },
+  { country: 'Australia', tiv: 133000000, locations: 29 },
+  { country: 'India', tiv: 124000000, locations: 27 },
+  { country: 'Brazil', tiv: 115000000, locations: 25 },
+  { country: 'Mexico', tiv: 106000000, locations: 23 },
+  { country: 'Spain', tiv: 98000000, locations: 21 },
+  { country: 'Italy', tiv: 91000000, locations: 19 },
+  { country: 'Netherlands', tiv: 84000000, locations: 18 },
+  { country: 'Singapore', tiv: 76000000, locations: 16 },
+  { country: 'UAE', tiv: 69000000, locations: 14 },
+  { country: 'South Africa', tiv: 62000000, locations: 12 },
+  { country: 'Belgium', tiv: 59000000, locations: 12 },
+  { country: 'Switzerland', tiv: 57000000, locations: 11 },
+  { country: 'Sweden', tiv: 55000000, locations: 11 },
+  { country: 'Norway', tiv: 53000000, locations: 10 },
+  { country: 'Denmark', tiv: 51000000, locations: 10 },
+  { country: 'Ireland', tiv: 49000000, locations: 9 },
+  { country: 'South Korea', tiv: 47000000, locations: 9 },
+  { country: 'China', tiv: 45000000, locations: 9 },
+  { country: 'Hong Kong', tiv: 43000000, locations: 8 },
+  { country: 'Malaysia', tiv: 41000000, locations: 8 },
+  { country: 'Thailand', tiv: 39000000, locations: 8 },
+  { country: 'Philippines', tiv: 37000000, locations: 7 },
+  { country: 'Indonesia', tiv: 35000000, locations: 7 },
+  { country: 'Argentina', tiv: 33000000, locations: 7 },
+  { country: 'Chile', tiv: 31000000, locations: 6 },
+  { country: 'Colombia', tiv: 29000000, locations: 6 },
+  { country: 'Peru', tiv: 27000000, locations: 6 },
+  { country: 'Saudi Arabia', tiv: 25000000, locations: 5 },
+  { country: 'Egypt', tiv: 23000000, locations: 5 },
+  { country: 'Nigeria', tiv: 21000000, locations: 5 },
+  { country: 'Kenya', tiv: 19000000, locations: 4 },
+  { country: 'Turkey', tiv: 17000000, locations: 4 },
+];
+
+const countryNameAliases = {
+  'United States of America': 'USA',
+  UnitedStates: 'USA',
+  'United States': 'USA',
+  Canada: 'Canada',
+  Mexico: 'Mexico',
+  Brazil: 'Brazil',
+  'South Africa': 'South Africa',
+  Australia: 'Australia',
+  Japan: 'Japan',
+  Singapore: 'Singapore',
+  India: 'India',
+  France: 'France',
+  Germany: 'Germany',
+  Spain: 'Spain',
+  Italy: 'Italy',
+  Netherlands: 'Netherlands',
+  'United Kingdom': 'United Kingdom',
+  'United Arab Emirates': 'UAE',
+  UAE: 'UAE',
+};
+
+function WorldExposureMap({ countries, selectedCountry, onSelectCountry }) {
+  const [hoveredCountry, setHoveredCountry] = useState(null);
+  const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
+  const [showLabels, setShowLabels] = useState(true);
+  const mapData = useMemo(() => (countries?.length ? countries : fakeWorldMapCountries), [countries]);
+  const mapDataNormalized = useMemo(() => mapData.map((c) => ({
+    code: String(c.code || c._id || c.country || c.name || '').trim(),
+    name: String(c.name || c.country || c.code || c._id || '').trim(),
+    tiv: Number(c.tiv || 0),
+    locations: Number(c.locations || 0),
+  })).filter((c) => c.code || c.name), [mapData]);
+  const sortedCountries = useMemo(() => [...mapDataNormalized].sort((a, b) => b.tiv - a.tiv), [mapDataNormalized]);
+  const exposureByCountry = useMemo(() => {
+    const mapped = {};
+    mapDataNormalized.forEach((country) => {
+      if (country.name) mapped[country.name] = country;
+      if (country.code) mapped[country.code] = country;
+    });
+    Object.entries(countryNameAliases).forEach(([key, alias]) => {
+      if (mapped[key] && !mapped[alias]) mapped[alias] = mapped[key];
+    });
+    return mapped;
+  }, [mapDataNormalized]);
+  const maxTiv = Math.max(...mapData.map((country) => country.tiv), 1);
+  const colorScale = useMemo(() => scaleSequential(interpolateTurbo).domain([0, maxTiv]), [maxTiv]);
+  const topCountries = useMemo(() => sortedCountries.slice(0, 5), [sortedCountries]);
+  const bubbleCountries = sortedCountries.filter((country) => (country.name || country.code) !== 'Unknown');
+  const labelCountries = topCountries.filter((country) => bubbleCoords[country.name]);
+  const selectedCountryData = mapDataNormalized.find((country) => country.code === selectedCountry || country.name === selectedCountry) || exposureByCountry[selectedCountry] || null;
+
+  return (
+    <div className="map-card">
+      <div className="chart-card-header">
+        <div>
+          <p>Worldwide portfolio footprint</p>
+          <h3>Total insured value by country</h3>
+        </div>
+      </div>
+      <div className="world-map-layout">
+        <div className="map-wrap world-map-wrap">
+          {showLabels && (
+            <div className="world-label-pills">
+              {labelCountries.map((country) => (
+                <button key={country.code || country.name} type="button" onClick={() => onSelectCountry?.(country.code || country.name)}>
+                  {country.name || country.code}
+                </button>
+              ))}
+            </div>
+          )}
+          {hoveredCountry && (
+            <div className="map-tooltip" style={{ left: tooltipPosition.x + 16, top: tooltipPosition.y + 16 }}>
+              <strong>{hoveredCountry.name || hoveredCountry.country}</strong>
+              <span>Total insured value</span>
+              <b>{formatMoney(hoveredCountry.tiv)}</b>
+              <small>{formatNumber(hoveredCountry.locations)} locations</small>
+            </div>
+          )}
+          <ComposableMap projection="geoNaturalEarth1" width={980} height={560}>
+            <Geographies geography={WORLD_TOPO_JSON}>
+              {({ geographies }) => geographies.map((geo) => {
+                const geoName = geo.properties.name;
+                const alias = countryNameAliases[geoName] || geoName;
+                const exposure = exposureByCountry[alias] || exposureByCountry[geoName] || exposureByCountry[geo.properties.iso_a3];
+                const isSelected = alias === selectedCountry || geoName === selectedCountry || (exposure && (exposure.code === selectedCountry));
+                const fill = exposure ? colorScale(exposure.tiv) : '#eef2f7';
+
+                const target = exposure || (exposureByCountry[alias] || exposureByCountry[geoName]);
+
+                return (
+                  <Geography
+                    key={geo.rsmKey}
+                    geography={geo}
+                    fill={fill}
+                    stroke={isSelected ? '#111827' : '#ffffff'}
+                    strokeWidth={isSelected ? 1.8 : 0.55}
+                    onClick={() => {
+                      const code = target?.code || target?.name || alias;
+                      onSelectCountry?.(code);
+                    }}
+                    onMouseEnter={(event) => {
+                      setHoveredCountry(exposure || { name: alias, tiv: 0, locations: 0 });
+                      setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY });
+                    }}
+                    onMouseMove={(event) => setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY })}
+                    onMouseLeave={() => setHoveredCountry(null)}
+                    style={{
+                      default: { outline: 'none' },
+                      hover: { outline: 'none', fill: exposure ? '#4c1d95' : '#d9e2ec', cursor: 'pointer' },
+                      pressed: { outline: 'none' },
+                    }}
+                  />
+                );
+              })}
+            </Geographies>
+
+            {bubbleCountries.map((country) => {
+              const coords = bubbleCoords[country.name];
+              if (!coords) return null;
+
+              const bubbleSize = Math.max(5, Math.sqrt((country.tiv || 0) / maxTiv) * 18);
+
+              return (
+                <Marker key={country.code || country.name || country.country} coordinates={coords}>
+                  <g
+                    onClick={() => onSelectCountry?.(country.code || country.name)}
+                    onMouseEnter={(event) => {
+                      setHoveredCountry(country);
+                      setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY });
+                    }}
+                    onMouseMove={(event) => setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY })}
+                    onMouseLeave={() => setHoveredCountry(null)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <circle r={bubbleSize + 3} fill="rgba(255,255,255,0.38)" />
+                    <circle r={bubbleSize} fill={colorScale(country.tiv)} fillOpacity="0.76" stroke="#fff" strokeWidth={1.6} />
+                  </g>
+                </Marker>
+              );
+            })}
+          </ComposableMap>
+        </div>
+
+        <aside className="world-country-list">
+          <div className="world-country-list-header">
+            <strong>All countries</strong>
+            <span>{formatNumber(sortedCountries.length)} markets</span>
+          </div>
+          <div className="world-country-items">
+            {sortedCountries.map((country, index) => {
+              const isActive = country.code === selectedCountry || country.name === selectedCountry;
+
+              return (
+                <button
+                  key={country.code || country.name}
+                  type="button"
+                  className={`world-country-item${isActive ? ' active' : ''}`}
+                  onClick={() => onSelectCountry?.(country.code || country.name)}
+                >
+                  <span className="world-country-rank">{index + 1}</span>
+                  <span className="world-country-copy">
+                    <strong>{country.name || country.code}</strong>
+                    <small>{formatNumber(country.locations)} locations</small>
+                  </span>
+                  <span className="world-country-value">{formatMoney(country.tiv)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+    </div>
+      <div className="map-legend heatmap-legend">
+        <span>Low TIV{countries?.length ? '' : ' (demo data)'}</span>
+        <div>
+          <i style={{ background: colorScale(maxTiv * 0.05) }} />
+          <i style={{ background: colorScale(maxTiv * 0.25) }} />
+          <i style={{ background: colorScale(maxTiv * 0.5) }} />
+          <i style={{ background: colorScale(maxTiv * 0.75) }} />
+          <i style={{ background: colorScale(maxTiv) }} />
+        </div>
+        <span>High TIV{countries?.length ? '' : ' (demo data)'}</span>
+      </div>
+
+      <div className="selected-country-callout">
+        <strong>{selectedCountryData?.name || selectedCountry || 'Global'} selected</strong>
+        <span>
+          {selectedCountryData
+            ? `${formatMoney(selectedCountryData.tiv)} total insured value across ${formatNumber(selectedCountryData.locations)} scheduled locations.`
+            : 'Select a country from the map or list to scope the dashboard.'}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function normalizeMapStates(states = []) {
   return states
     .map((state) => ({
@@ -358,6 +637,87 @@ function normalizeMapStates(states = []) {
       locations: Number(state.locations || state.count || 0),
     }))
     .filter((state) => state.state);
+}
+
+function SelectedCountryMap({ country, locations = [], countries = [] }) {
+  const [hoveredLocation, setHoveredLocation] = useState(null);
+  const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
+  const mapLocations = useMemo(
+    () => (locations || []).filter((loc) => Number.isFinite(Number(loc.address?.longitude)) && Number.isFinite(Number(loc.address?.latitude))),
+    [locations]
+  );
+
+  const selectedCountryData = useMemo(() => {
+    const match = (countries || []).find((c) => c.code === country || c.name === country || c.country === country);
+    return match || null;
+  }, [countries, country]);
+
+  const totalSelectedTiv = useMemo(
+    () => mapLocations.reduce((sum, loc) => sum + Number(loc.values?.total_insured_value || 0), 0),
+    [mapLocations]
+  );
+  const totalSelectedLocations = mapLocations.length;
+  const countryDisplayName = selectedCountryData?.name || country;
+  const displayTiv = selectedCountryData?.tiv || totalSelectedTiv;
+  const displayLocations = selectedCountryData?.locations || totalSelectedLocations;
+
+  const countryCenter = bubbleCoords[country] || bubbleCoords[countryNameAliases?.[country]] || null;
+  const projection = countryCenter ? 'geoMercator' : 'geoNaturalEarth1';
+  const projectionConfig = countryCenter ? { center: countryCenter, scale: 700 } : undefined;
+
+  return (
+    <div className="map-card selected-country-map">
+      <div className="chart-card-header selected-country-summary">
+        <div>
+          <p>{countryDisplayName} portfolio footprint</p>
+          <h3>Total insured value in {countryDisplayName}</h3>
+        </div>
+        <span>{formatMoney(displayTiv)} · {formatNumber(displayLocations)} locations</span>
+      </div>
+      <div className="map-wrap world-map-wrap">
+        {hoveredLocation && (
+          <div className="map-tooltip" style={{ left: tooltipPosition.x + 16, top: tooltipPosition.y + 16 }}>
+            <strong>{hoveredLocation.building_name || hoveredLocation.address?.city || 'Location'}</strong>
+            <span>{hoveredLocation.address?.state || hoveredLocation.address?.city || countryDisplayName}</span>
+            <b>{formatMoney(hoveredLocation.values?.total_insured_value)}</b>
+            <small>{hoveredLocation.address?.country || countryDisplayName}</small>
+          </div>
+        )}
+        <ComposableMap projection={projection} projectionConfig={projectionConfig} width={980} height={560}>
+          <Geographies geography={WORLD_TOPO_JSON}>
+            {({ geographies }) => geographies.map((geo) => {
+              const geoName = geo.properties.name;
+              const alias = countryNameAliases[geoName] || geoName;
+              if (!(alias === country || geoName === country)) return null;
+              return (
+                <Geography key={geo.rsmKey} geography={geo} fill={'#f1f5f9'} stroke={'#1e3a8a'} strokeWidth={1} />
+              );
+            })}
+          </Geographies>
+
+          {mapLocations.map((loc) => (
+            <Marker key={loc._id} coordinates={[Number(loc.address.longitude), Number(loc.address.latitude)]}>
+              <g
+                onMouseEnter={(event) => {
+                  setHoveredLocation(loc);
+                  setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY });
+                }}
+                onMouseMove={(event) => setTooltipPosition({ x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY })}
+                onMouseLeave={() => setHoveredLocation(null)}
+                style={{ cursor: 'pointer' }}
+              >
+                <circle r={8} fill="#c026d3" stroke="#fff" strokeWidth={1} />
+              </g>
+            </Marker>
+          ))}
+        </ComposableMap>
+      </div>
+      <div className="selected-country-callout">
+        <strong>{countryDisplayName} exposure</strong>
+        <span>{formatMoney(displayTiv)} total insured value across {formatNumber(displayLocations)} SOV locations in {countryDisplayName}.</span>
+      </div>
+    </div>
+  );
 }
 
 function buildFallbackMapStates(sourceStates = []) {
@@ -483,13 +843,18 @@ function App() {
       if (copeCatFilters.occupancy) filterParams.set('occupancy', copeCatFilters.occupancy);
       if (copeCatFilters.construction) filterParams.set('construction', copeCatFilters.construction);
       if (copeCatFilters.peril) filterParams.set('peril', copeCatFilters.peril);
+      if (selectedCountry) filterParams.set('country', selectedCountry);
       filterParams.set('demoMode', demoMode);
+      const dashboardParams = new URLSearchParams({ demoMode });
+      if (selectedCountry) dashboardParams.set('country', selectedCountry);
+      const propertiesParams = new URLSearchParams();
+      if (selectedCountry) propertiesParams.set('country', selectedCountry);
       const [dashboardRes, propertiesRes, copeRes, catRes, mapStatesRes] = await Promise.all([
-        apiFetch(`/api/dashboard?demoMode=${encodeURIComponent(demoMode)}`),
-        apiFetch('/api/properties'),
+        apiFetch(`/api/dashboard?${dashboardParams}`),
+        apiFetch(`/api/properties?${propertiesParams}`),
         apiFetch(`/api/cope-overview?${filterParams}`),
         apiFetch(`/api/cat-overview?${filterParams}`),
-        apiFetch(`/api/map-states?demoMode=${encodeURIComponent(demoMode)}`),
+        apiFetch(`/api/map-states?${filterParams}`),
       ]);
 
       if (!dashboardRes.ok || !propertiesRes.ok) {
@@ -510,7 +875,9 @@ function App() {
       } else {
         setMapStates(buildFallbackMapStates());
       }
-      const insightsRes = await apiFetch('/api/insights');
+      const insightsParams = new URLSearchParams({ demoMode });
+      if (selectedCountry) insightsParams.set('country', selectedCountry);
+      const insightsRes = await apiFetch(`/api/insights?${insightsParams}`);
       if (insightsRes.ok) setInsights(await insightsRes.json());
       await loadCountries();
       await loadLocations();
@@ -720,15 +1087,15 @@ function App() {
                   <option key={country.code} value={country.code}>{country.name}</option>
                 ))}
               </select>
-              <select value={demoMode} onChange={(event) => setDemoMode(event.target.value)}>
-                <option value="all">Real + Demo</option>
-                <option value="real">Real only</option>
-                <option value="demo">Demo only</option>
-              </select>
               <div className="country-summary">
                 <strong>{selectedCountry || 'No country selected'}</strong>
                 <small>{formatNumber(countries.find((country) => country.code === selectedCountry)?.locations)} locations · {formatMoney(countries.find((country) => country.code === selectedCountry)?.tiv)}</small>
               </div>
+            </div>
+            <div className={`country-scope-check ${dashboard?.metadata?.selectedCountry === selectedCountry ? 'valid' : 'invalid'}`}>
+              {dashboard?.metadata?.selectedCountry === selectedCountry
+                ? `Country data is scoped to ${selectedCountry}.`
+                : `Selected country: ${selectedCountry} — refresh if the data does not match.`}
             </div>
           </div>
         </section>
@@ -919,16 +1286,16 @@ function App() {
 
         {loading ? (
           <div className="map-card dynamic-placeholder"><div className="pulse-dot" /> Loading geographic exposure...</div>
-        ) : selectedCountry === 'USA' ? (
-          <UsaExposureMap states={mapStates} />
         ) : (
-          <div className="map-card empty-map-card">
-            <Globe2 size={36} />
-            <h3>No map configured for {selectedCountry}</h3>
-            <p>When SOV locations for this country are added, this panel can render a country-specific exposure map.</p>
+          <div className="maps-split">
+            <WorldExposureMap countries={countries} selectedCountry={selectedCountry} onSelectCountry={setSelectedCountry} />
+            {selectedCountry === 'USA' ? (
+              <UsaExposureMap states={mapStates} />
+            ) : (
+              <SelectedCountryMap country={selectedCountry} locations={locations} countries={countries} />
+            )}
           </div>
         )}
-        <div className="demo-mode-note">Map scope: <b>{demoMode === 'all' ? 'Real + Demo' : demoMode === 'real' ? 'Real only' : 'Demo only'}</b></div>
 
         <div className="charts-grid">
           <div className="chart-card chart-card-wide">
